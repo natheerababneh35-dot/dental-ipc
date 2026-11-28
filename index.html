@@ -203,7 +203,7 @@ function vHome(){
   const names=S.settings.clinics;
   const done=names.filter(c=>list.some(r=>r.clinicName===c.name)).length;
   return `${demoNote()}
-  <header class="hero"><img src="icon-192.png" alt="" width="56" height="56" style="border-radius:14px;border:1px solid #ffffff40"><div><h1>ضبط العدوى والجودة · عيادات الأسنان</h1><p>${esc(S.settings.hospital||'قسم الأسنان')}</p></div>
+  <header class="hero"><img src="icon-192.png" alt="" width="56" height="56" style="border-radius:14px;border:1px solid #ffffff40"><div><h1>ضبط العدوى والجودة<br>عيادات الأسنان</h1><p>${esc(S.settings.hospital||'قسم الأسنان')}</p></div>
   <div class="stats"><div><b>${a==null?'—':a+'%'}</b><span>المعدل العام</span></div><div><b>${done}/${names.length}</b><span>عيادات تم تفتيشها</span></div><div><b>${fails}</b><span>بنود غير مطابقة</span></div></div></header>
   ${periodSelect()}
   ${!S.demo&&!S.records.length?'<div class="card"><b>لا توجد جولات محفوظة بعد</b><span class="muted">اضغط على أي عيادة لتبدأ أول جولة، أو شاهد شكل التطبيق ببيانات تجريبية.</span><button class="btn ghost" data-act="demo-on">عرض بيانات تجريبية</button></div>':''}
@@ -260,7 +260,7 @@ function vReports(){
   const l=inPeriod(),f=topFails(l);
   return `${demoNote()}<h1>التقارير</h1>${periodSelect()}
   ${!l.length?'<div class="card"><span>لا توجد جولات في هذه الفترة.</span></div>':`
-  <div class="btns"><button class="btn" data-act="pdf-sum">تقرير الملخص PDF</button><button class="btn ghost" data-act="csv">تصدير إلى Excel (CSV)</button></div>
+  <div class="btns"><button class="btn" data-act="pdf-full">تقرير شامل PDF (كل الجولات)</button><button class="btn ghost" data-act="pdf-sum">تقرير الملخص PDF</button><button class="btn ghost" data-act="csv">تصدير إلى Excel (CSV)</button></div>
   ${scoreTable('أداء العيادات',groupBy(l,r=>r.clinicName),'العيادة')}
   ${scoreTable('أداء الكادر',groupBy(l,r=>r.nurse),'الاسم')}
   <div class="card"><b>أكثر البنود تكراراً في عدم المطابقة</b>${f.length?`<div class="scroll"><table><thead><tr><th>البند</th><th>المرات</th><th>العيادات</th></tr></thead><tbody>${f.map(x=>`<tr><td><bdi>${esc(x.text)}</bdi></td><td class="num">${x.count}</td><td>${esc([...x.clinics].join('، '))}</td></tr>`).join('')}</tbody></table></div>`:'<span>لا توجد مخالفات.</span>'}</div>`}`;
@@ -304,9 +304,10 @@ const logo=new Image();logo.src='icon-192.png';
 const W=1240,H=1754,M=70,CW=W-M*2,F="'IBM Plex Sans Arabic',Tahoma,sans-serif";
 const iso=s=>'⁦'+s+'⁩';
 function Report(){
-  const pages=[];let g,y;
+  const pages=[];let g,y,cur=null;
   const font=(sz,b)=>g.font=(b?'700 ':'400 ')+sz+'px '+F;
-  function page(){const c=document.createElement('canvas');c.width=W;c.height=H;g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,H);pages.push(c);
+  function flush(){if(!cur)return;g.direction='rtl';g.textBaseline='top';text('صفحة '+(pages.length+1),W/2,H-60,20,false,'#557078','center');pages.push(cur.toDataURL('image/jpeg',.88));cur.width=cur.height=0;cur=null}
+  function page(){flush();const c=document.createElement('canvas');c.width=W;c.height=H;g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,H);cur=c;
     if(S.demo){g.save();g.translate(W/2,H/2);g.rotate(-Math.PI/5);g.direction='rtl';g.textAlign='center';font(110,true);g.fillStyle='rgba(179,38,30,.13)';g.fillText('بيانات تجريبية',0,0);g.restore()}
     g.direction='rtl';g.textAlign='right';g.textBaseline='top';y=M}
   const need=h=>{if(y+h>H-110){page();return true}return false};
@@ -327,11 +328,12 @@ function Report(){
       rows.forEach(row=>{const r=draw(row.cells,false,row.fill);if(need(r.h))paint(head);paint(r)});
       y+=34},
     signatures(names){need(170);y+=30;const w=CW/names.length;names.forEach((n,i)=>{const x=W-M-i*w;text(n,x-20,y,25,true);text('التوقيع: ....................',x-20,y+66,22,false,'#557078')});y+=140},
-    done(){pages.forEach((c,i)=>{g=c.getContext('2d');g.direction='rtl';g.textBaseline='top';text('صفحة '+(i+1)+' من '+pages.length,W/2,H-60,20,false,'#557078','center')});return pages}
+    newPage(){page()},
+    done(){flush();return pages}
   };
 }
-function reportOne(r){
-  const t=tally(r.answers),p=Report();
+function drawOne(p,r){
+  const t=tally(r.answers);
   p.header('تقرير جولة ضبط العدوى والجودة',(S.settings.hospital?S.settings.hospital+' · ':'')+'قسم الأسنان');
   p.info([['العيادة',r.clinicName],['التاريخ',iso(r.date)],['الممرض/ة',r.nurse],['المفتش',r.inspector||'—']]);
   p.score(r.score,'مطابق: '+t.y+'   غير مطابق: '+t.n+'   لا ينطبق: '+t.na+(t.crit?'   مخالفات حرجة: '+t.crit:''));
@@ -339,10 +341,17 @@ function reportOne(r){
     r.answers.map((a,i)=>({fill:a.v==='n'?'#fbe3e1':null,cells:[String(i+1),a.text+(a.critical?' (حرج)':''),RESULT[a.v]||'—',[a.note,a.action?'الإجراء: '+a.action:''].filter(Boolean).join('\n')]})));
   if(r.notes){p.title('ملاحظات عامة');p.para(r.notes)}
   p.signatures(['المفتش','الممرض/ة','رئيس القسم']);
+}
+function reportOne(r){const p=Report();drawOne(p,r);return p.done()}
+function reportSummary(){const p=Report();drawSummary(p);return p.done()}
+function reportFull(){
+  const p=Report(),order=S.settings.clinics.map(c=>c.name),at=r=>{const i=order.indexOf(r.clinicName);return i<0?order.length:i};
+  drawSummary(p);
+  inPeriod().sort((a,b)=>at(a)-at(b)||a.date.localeCompare(b.date)).forEach(r=>{p.newPage();drawOne(p,r)});
   return p.done();
 }
-function reportSummary(){
-  const l=inPeriod(),a=avg(l),p=Report(),clinics=groupBy(l,r=>r.clinicName),f=topFails(l);
+function drawSummary(p){
+  const l=inPeriod(),a=avg(l),clinics=groupBy(l,r=>r.clinicName),f=topFails(l);
   p.header('ملخص جولات ضبط العدوى والجودة',(S.settings.hospital?S.settings.hospital+' · ':'')+'قسم الأسنان');
   p.info([['الفترة',S.period==='all'?'كل الفترات':iso(S.period)],['تاريخ التقرير',iso(today())],['عدد الجولات',String(l.length)],['المفتش',S.settings.inspector||[...new Set(l.map(r=>r.inspector).filter(Boolean))].join('، ')||'—']]);
   p.score(a,'المعدل العام   بنود غير مطابقة: '+l.reduce((s,r)=>s+tally(r.answers).n,0));
@@ -354,7 +363,6 @@ function reportSummary(){
   p.title('أداء الكادر');p.table(cols('الاسم'),rows(groupBy(l,r=>r.nurse)));
   if(f.length){p.title('البنود غير المطابقة حسب التكرار');p.table([{t:'البند',w:560},{t:'المرات',w:120},{t:'العيادات',w:420}],f.map(x=>({cells:[x.text,String(x.count),[...x.clinics].join('، ')]})))}
   p.signatures(['المفتش','رئيس قسم الأسنان']);
-  return p.done();
 }
 
 /* ---------- files ---------- */
@@ -371,11 +379,11 @@ let pdf=null;
 async function preview(build,name){
   toast('جارٍ تجهيز التقرير…');
   try{await Promise.race([Promise.all([document.fonts.load("400 22px 'IBM Plex Sans Arabic'",'ابج'),document.fonts.load("700 22px 'IBM Plex Sans Arabic'",'ابج')]),new Promise(r=>setTimeout(r,2500))])}catch(e){}
-  const pages=build(),imgs=pages.map(c=>c.toDataURL('image/jpeg',.92));
+  const imgs=build();
   pdf=null;
   if(window.jspdf){const d=new window.jspdf.jsPDF({unit:'pt',format:'a4',compress:true});imgs.forEach((u,i)=>{if(i)d.addPage();d.addImage(u,'JPEG',0,0,595.28,841.89)});pdf={name,blob:d.output('blob')}}
   const s=$('#sheet');
-  s.innerHTML=`<div class="inner"><div class="btns"><button class="btn" data-act="save-pdf"${pdf?'':' disabled'}>حفظ ملف PDF</button><button class="btn ghost" data-act="close">إغلاق</button></div>${pdf?'':'<div class="note">أداة PDF لم تتحمّل. تأكد من الإنترنت وأعد فتح التطبيق.</div>'}${imgs.map((u,i)=>`<img src="${u}" alt="صفحة ${i+1} من التقرير">`).join('')}</div>`;
+  s.innerHTML=`<div class="inner"><div class="btns"><button class="btn" data-act="save-pdf"${pdf?'':' disabled'}>حفظ ملف PDF</button><button class="btn ghost" data-act="close">إغلاق</button></div>${pdf?'':'<div class="note">أداة PDF لم تتحمّل. تأكد من الإنترنت وأعد فتح التطبيق.</div>'}${imgs.map((u,i)=>`<img loading="lazy" src="${u}" alt="صفحة ${i+1} من التقرير">`).join('')}</div>`;
   s.hidden=false;s.scrollTop=0;$('#toast').hidden=true;
 }
 function csv(){
@@ -423,6 +431,7 @@ document.addEventListener('click',async ev=>{
     case 'discard':if(confirmTap(b,'اضغط مرة ثانية للتأكيد')){S.draft=null;store.del('ipc-draft');go('round')}break;
     case 'delete':if(confirmTap(b,'اضغط مرة ثانية لحذف الجولة نهائياً')){try{await removeRecord(S.detail);go('home');toast('تم حذف الجولة')}catch(e){toast('لم يتم الحذف. حاول مرة ثانية.')}}break;
     case 'pdf-one':{const r=all().find(x=>x.id===S.detail);if(r)preview(()=>reportOne(r),(S.demo?'تجريبي-':'')+'تقرير-'+r.clinicName+'-'+r.date+'.pdf');break}
+    case 'pdf-full':preview(reportFull,(S.demo?'تجريبي-':'')+'تقرير-شامل-'+periodName()+'.pdf');break;
     case 'pdf-sum':preview(reportSummary,(S.demo?'تجريبي-':'')+'ملخص-'+periodName()+'.pdf');break;
     case 'save-pdf':if(pdf)saveFile(pdf.name,pdf.blob);break;
     case 'close':$('#sheet').hidden=true;$('#sheet').innerHTML='';break;
