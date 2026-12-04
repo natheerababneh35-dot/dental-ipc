@@ -93,6 +93,12 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 #sheet .inner{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
 #sheet img{width:100%;border:1px solid var(--line)}
 details summary{cursor:pointer;font-weight:700}
+.ph{display:flex;flex-direction:column;gap:8px}
+.thumbs{display:flex;flex-wrap:wrap;gap:10px}
+.thumb{position:relative;width:84px;height:84px;padding:0;border:0;background:none;display:block}
+.thumb img{width:100%;height:100%;object-fit:cover;border-radius:10px;border:1px solid var(--line);background:var(--line)}
+.thumb .rm{position:absolute;top:-7px;left:-7px;width:26px;height:26px;border-radius:50%;border:2px solid var(--surface);background:var(--bad);color:var(--surface);font-weight:700;line-height:1;padding:0}
+label.btn{display:block;text-align:center;font-size:14px}
 </style>
 
 </head>
@@ -122,7 +128,10 @@ const ITEMS=[
  'ترتيب الأدراج ونظافتها',
  'التأكد من عدم وجود أي شيء تحت خزانة المغسلة',
  'التأكد من عدم خلط المواد في النفايات الطبية وغير الطبية'];
-const defaults=()=>({hospital:'',inspector:'',clinics:CLINICS.map((n,i)=>({id:'c'+i,name:n})),items:ITEMS.map((t,i)=>({id:'i'+i,text:t,critical:false}))});
+const STER=['سجل جهاز التعقيم (Autoclave) اليومي وطباعة الدورات','فحص الأبواغ البيولوجي (Biological Indicator) وتوثيق نتيجته','المؤشر الكيميائي داخل الأكياس والأطقم','سلامة الأكياس وتاريخ التعقيم والصلاحية على كل طقم','فصل المنطقة المتسخة عن النظيفة','تغيير محلول جهاز الموجات فوق الصوتية (Ultrasonic) وكتابة تاريخه','جدول الصيانة والمعايرة للأجهزة','تخزين الأطقم المعقمة في مكان نظيف وجاف ومغلق','معدات الوقاية للعاملين','فصل النفايات الطبية عن غير الطبية'];
+const LAB=['تطهير القوالب والتركيبات الواصلة من العيادات وتوثيقه','تطهير التركيبات قبل إرجاعها للعيادة وتوثيقه','فصل الواصل عن الصادر','المحاليل المطهرة وتاريخ فتحها وانتهائها','نظافة الطاولات وأجهزة التلميع والصنفرة','شفط الغبار والتهوية','معدات الوقاية للفنيين','وجود Sharp Box وكتابة الاسم والتاريخ عليه','تواريخ المواد على العبوات','فصل النفايات الطبية عن غير الطبية'];
+const mk=(a,p)=>a.map((t,i)=>({id:p+i,text:t,critical:false}));
+const defaults=()=>({hospital:'',inspector:'',clinics:CLINICS.map((n,i)=>({id:'c'+i,name:n})),items:ITEMS.map((t,i)=>({id:'i'+i,text:t,critical:false})),sets:{c10:mk(LAB,'l'),c11:mk(STER,'s')}});
 const RESULT={y:'مطابق',n:'غير مطابق',na:'لا ينطبق'};
 
 const $=s=>document.querySelector(s);
@@ -135,7 +144,20 @@ const ltr=s=>'<bdi dir="ltr">'+esc(s)+'</bdi>';
 const clean=s=>String(s||'').trim().replace(/\s+/g,' ');
 
 const S={view:'home',settings:defaults(),records:[],demo:null,ready:false,mode:'local',period:today().slice(0,7),detail:null,draft:store.get('ipc-draft'),edit:null,loadNote:''};
-let col=null, downloads=null;
+let col=null, downloads=null, idb=null;
+const PIMG=new Map();
+const PHID=/^p_[\w-]+$/;
+const phIds=a=>Array.isArray(a&&a.photos)?a.photos.filter(x=>typeof x==='string'&&PHID.test(x)):[];
+const dbTx=(m,f)=>new Promise((res,rej)=>{if(!idb)return rej(new Error('nodb'));const t=idb.transaction('p',m),r=f(t.objectStore('p'));t.oncomplete=()=>res(r&&r.result);t.onerror=t.onabort=()=>rej(t.error)});
+const putPhoto=(id,data)=>dbTx('readwrite',st=>st.put({id,data}));
+const getPhoto=id=>dbTx('readonly',st=>st.get(id)).then(v=>v&&v.data);
+const delPhotos=ids=>ids.forEach(id=>dbTx('readwrite',st=>st.delete(id)).catch(()=>{}));
+(function(){try{const r=indexedDB.open('ipc-photos',1);r.onupgradeneeded=()=>r.result.createObjectStore('p',{keyPath:'id'});r.onsuccess=()=>{idb=r.result;if(S.ready&&S.view==='round')render()};r.onerror=()=>{}}catch(e){}})();
+function shrink(file){return new Promise((res,rej)=>{const u=URL.createObjectURL(file),im=new Image();im.onload=()=>{const k=Math.min(1,1000/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.72))};im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('img'))};im.src=u})}
+const thumbsHTML=(id,list)=>(list||[]).filter(x=>PHID.test(x)).map(pid=>`<div class="thumb"><img data-ph="${esc(pid)}" alt="صورة المخالفة"><button class="rm" data-rmph="${esc(id)}" data-pid="${esc(pid)}" aria-label="حذف الصورة">×</button></div>`).join('');
+function hydrate(){document.querySelectorAll('img[data-ph]').forEach(async im=>{try{const d=await getPhoto(im.dataset.ph);if(d&&im.isConnected)im.src=d}catch(e){}})}
+async function loadPhotoImgs(recs){PIMG.clear();const ids=[];(recs||[]).forEach(r=>r.answers.forEach(a=>{if(a.v==='n')phIds(a).forEach(i=>ids.push(i))}));
+  await Promise.all(ids.map(async id=>{try{const d=await getPhoto(id);if(!d)return;const im=new Image();await new Promise(r=>{im.onload=r;im.onerror=r;im.src=d});if(im.naturalWidth)PIMG.set(id,im)}catch(e){}}))}
 
 /* ---------- scoring ---------- */
 function tally(answers){let y=0,n=0,na=0,crit=0;answers.forEach(a=>{if(a.v==='y')y++;else if(a.v==='n'){n++;if(a.critical)crit++}else if(a.v==='na')na++});return{y,n,na,crit,score:y+n?Math.round(y*100/(y+n)):null}}
@@ -150,7 +172,12 @@ function topFails(list){const m=new Map();list.forEach(r=>r.answers.forEach(a=>{
 
 /* ---------- storage ---------- */
 const validRec=r=>r&&typeof r.id==='string'&&/^r_[\w-]+$/.test(r.id)&&typeof r.date==='string'&&typeof r.clinicName==='string'&&typeof r.nurse==='string'&&Array.isArray(r.answers)&&typeof r.score==='number';
-const normSettings=s=>{const d=defaults();if(!s)return d;return{hospital:String(s.hospital||''),inspector:String(s.inspector||''),clinics:Array.isArray(s.clinics)&&s.clinics.length?s.clinics.map(c=>({id:String(c.id),name:String(c.name)})):d.clinics,items:Array.isArray(s.items)&&s.items.length?s.items.map(i=>({id:String(i.id),text:String(i.text),critical:!!i.critical})):d.items}};
+const normSettings=s=>{const d=defaults();if(!s)return d;return{hospital:String(s.hospital||''),inspector:String(s.inspector||''),clinics:Array.isArray(s.clinics)&&s.clinics.length?s.clinics.map(c=>({id:String(c.id),name:String(c.name)})):d.clinics,items:Array.isArray(s.items)&&s.items.length?s.items.map(i=>({id:String(i.id),text:String(i.text),critical:!!i.critical})):d.items,
+  sets:normSets(s,d)}};
+function normSets(s,d){
+  const ids=new Set((Array.isArray(s.clinics)&&s.clinics.length?s.clinics:d.clinics).map(c=>String(c.id)));
+  if(!s.sets||typeof s.sets!=='object'||Array.isArray(s.sets)){const o={};Object.keys(d.sets).forEach(k=>{if(ids.has(k))o[k]=d.sets[k]});return o}
+  const o={};Object.keys(s.sets).forEach(k=>{const a=s.sets[k];if(ids.has(k)&&Array.isArray(a)&&a.length)o[k]=a.map(i=>({id:String(i.id),text:String(i.text),critical:!!i.critical}))});return o}
 function loadLocal(){S.records=(store.get('ipc-records')||[]).filter(validRec);S.settings=normSettings(store.get('ipc-settings'));S.mode='local';S.ready=true;render()}
 async function saveRecord(r){
   if(col){await col.doc(r.id).set(r)}
@@ -212,9 +239,10 @@ function vHome(){
   ${list.length?`<h2>آخر الجولات</h2><div class="card list">${list.slice(0,15).map(roundRow).join('')}</div>`:''}`;
 }
 
-function newDraft(clinicId){return{clinicId:clinicId||'',nurse:'',inspector:S.settings.inspector,date:today(),notes:'',items:S.settings.items.map(i=>({...i})),answers:{}}}
+const itemsFor=id=>(S.settings.sets&&S.settings.sets[id])||S.settings.items;
+function newDraft(clinicId){return{clinicId:clinicId||'',nurse:'',inspector:S.settings.inspector,date:today(),notes:'',items:itemsFor(clinicId).map(i=>({...i})),answers:{}}}
 const keepDraft=()=>store.set('ipc-draft',S.draft);
-const draftAnswers=()=>S.draft.items.map(i=>{const a=S.draft.answers[i.id]||{};return{id:i.id,text:i.text,critical:i.critical,v:a.v||'',note:a.v==='n'||a.v==='na'?clean(a.note):'',action:a.v==='n'?clean(a.action):''}});
+const draftAnswers=()=>S.draft.items.map(i=>{const a=S.draft.answers[i.id]||{};return{id:i.id,text:i.text,critical:i.critical,v:a.v||'',note:a.v==='n'||a.v==='na'?clean(a.note):'',action:a.v==='n'?clean(a.action):'',photos:a.v==='n'?phIds(a):[]}});
 function vRound(){
   if(!S.draft)S.draft=newDraft();
   const d=S.draft;
@@ -229,7 +257,8 @@ function vRound(){
   ${d.items.map((it,k)=>{const a=d.answers[it.id]||{};return `<div class="card item" id="item-${esc(it.id)}"><div><b>${k+1}. <bdi>${esc(it.text)}</bdi></b> ${it.critical?'<span class="pill bad">بند حرج</span>':''}</div>
   <div class="seg">${['y','n','na'].map(v=>`<button class="${v==='y'?'good':v==='n'?'bad':''}" data-item="${esc(it.id)}" data-v="${v}" aria-pressed="${a.v===v}">${RESULT[v]}</button>`).join('')}</div>
   <div class="extra" ${a.v==='n'||a.v==='na'?'':'hidden'}><input type="text" id="note-${esc(it.id)}" data-note="${esc(it.id)}" placeholder="ملاحظة" aria-label="ملاحظة" value="${esc(a.note)}"></div>
-  <div class="fix" ${a.v==='n'?'':'hidden'}><input type="text" id="act-${esc(it.id)}" data-action="${esc(it.id)}" placeholder="الإجراء التصحيحي المطلوب" aria-label="الإجراء التصحيحي" value="${esc(a.action)}"></div></div>`}).join('')}
+  <div class="fix" ${a.v==='n'?'':'hidden'}><input type="text" id="act-${esc(it.id)}" data-action="${esc(it.id)}" placeholder="الإجراء التصحيحي المطلوب" aria-label="الإجراء التصحيحي" value="${esc(a.action)}"></div>
+  ${idb?`<div class="ph" ${a.v==='n'?'':'hidden'}><div class="thumbs" data-thumbs="${esc(it.id)}">${thumbsHTML(it.id,a.photos)}</div><div class="btns"><label class="btn ghost">تصوير بالكاميرا<input type="file" accept="image/*" capture="environment" hidden data-photo="${esc(it.id)}"></label><label class="btn ghost">من المعرض<input type="file" accept="image/*" multiple hidden data-photo="${esc(it.id)}"></label></div></div>`:''}</div>`}).join('')}
   <label class="f">ملاحظات عامة<textarea id="notes" data-d="notes">${esc(d.notes)}</textarea></label>
   <button class="btn danger" data-act="discard">مسح هذه الجولة والبدء من جديد</button>`;
 }
@@ -250,7 +279,7 @@ function vDetail(){
   <div class="stats"><div><b>${r.score}%</b><span>${rating(r.score)}</span></div><div><b>${t.y}</b><span>مطابق</span></div><div><b>${t.n}</b><span>غير مطابق</span></div></div></header>
   ${t.crit?`<div class="note"><b>يوجد ${t.crit} مخالفة في بنود حرجة</b></div>`:''}
   <div class="btns"><button class="btn" data-act="pdf-one">تقرير PDF</button><button class="btn ghost" data-go="home">رجوع</button></div>
-  <div class="card"><b>الملخص</b>${bad.length?bad.map(a=>`<div><span class="pill bad">غير مطابق</span> <bdi>${esc(a.text)}</bdi>${a.note?`<div class="muted">ملاحظة: ${esc(a.note)}</div>`:''}${a.action?`<div class="muted">الإجراء: ${esc(a.action)}</div>`:''}</div>`).join(''):'<span>جميع البنود المنطبقة مطابقة.</span>'}${r.notes?`<div class="muted">ملاحظات عامة: ${esc(r.notes)}</div>`:''}</div>
+  <div class="card"><b>الملخص</b>${bad.length?bad.map(a=>`<div><span class="pill bad">غير مطابق</span> <bdi>${esc(a.text)}</bdi>${a.note?`<div class="muted">ملاحظة: ${esc(a.note)}</div>`:''}${a.action?`<div class="muted">الإجراء: ${esc(a.action)}</div>`:''}${phIds(a).length?`<div class="thumbs">${phIds(a).map(id=>`<button class="thumb" data-view="${esc(id)}" aria-label="عرض الصورة"><img data-ph="${esc(id)}" alt="صورة المخالفة"></button>`).join('')}</div>`:''}</div>`).join(''):'<span>جميع البنود المنطبقة مطابقة.</span>'}${r.notes?`<div class="muted">ملاحظات عامة: ${esc(r.notes)}</div>`:''}</div>
   <div class="card"><b>كل البنود</b><div class="scroll"><table><tbody>${r.answers.map(a=>`<tr><td><bdi>${esc(a.text)}</bdi>${a.note&&a.v==='na'?`<div class="muted">${esc(a.note)}</div>`:''}</td><td><span class="pill ${a.v==='y'?'good':a.v==='n'?'bad':''}">${RESULT[a.v]||'—'}</span></td></tr>`).join('')}</tbody></table></div></div>
   ${S.demo?'':'<button class="btn danger" data-act="delete">حذف الجولة</button>'}`;
 }
@@ -266,13 +295,21 @@ function vReports(){
   <div class="card"><b>أكثر البنود تكراراً في عدم المطابقة</b>${f.length?`<div class="scroll"><table><thead><tr><th>البند</th><th>المرات</th><th>العيادات</th></tr></thead><tbody>${f.map(x=>`<tr><td><bdi>${esc(x.text)}</bdi></td><td class="num">${x.count}</td><td>${esc([...x.clinics].join('، '))}</td></tr>`).join('')}</tbody></table></div>`:'<span>لا توجد مخالفات.</span>'}</div>`}`;
 }
 
+const editItems=()=>{const k=S.setKey||'default';return k==='default'?S.edit.items:(S.edit.sets[k]||S.edit.items)};
+function itemsCard(e){
+  const k=S.setKey||'default',has=k!=='default'&&e.sets[k],list=k==='default'?e.items:(has?e.sets[k]:null);
+  const opts=[['default','كل العيادات (القائمة الأساسية)']].concat(e.clinics.map(c=>[c.id,c.name+(e.sets[c.id]?' · قائمة خاصة':'')]));
+  return `<div class="card"><details id="d-items"><summary>بنود التفتيش</summary><div style="display:flex;flex-direction:column;gap:12px;margin-top:10px">
+  <label class="f">البنود الخاصة بـ<select id="setkey">${opts.map(o=>`<option value="${esc(o[0])}"${o[0]===k?' selected':''}>${esc(o[1])}</option>`).join('')}</select></label>
+  ${list?list.map((it,n)=>`<div><textarea id="it-${n}" data-it="${n}" aria-label="نص البند">${esc(it.text)}</textarea><div class="row"><label><input type="checkbox" id="cr-${n}" data-crit="${n}"${it.critical?' checked':''}> بند حرج</label><button class="chip" data-delitem="${n}">حذف البند</button></div></div>`).join('')+'<button class="btn ghost" data-act="add-item">إضافة بند</button>'+(has?'<button class="btn danger" data-act="drop-set">حذف القائمة الخاصة والرجوع للأساسية</button>':''):'<span class="muted">هذه العيادة تستخدم القائمة الأساسية.</span><button class="btn ghost" data-act="make-set">إنشاء قائمة خاصة بهذه العيادة</button>'}
+  </div></details></div>`}
 function vSettings(){
   if(!S.edit)S.edit=JSON.parse(JSON.stringify(S.settings));
   const e=S.edit;
   return `<h1>الإعدادات</h1>
   <div class="card"><label class="f">اسم المستشفى<input type="text" id="s-h" data-s="hospital" value="${esc(e.hospital)}"></label>
   <label class="f">اسمك (المفتش)<input type="text" id="s-i" data-s="inspector" value="${esc(e.inspector)}"></label></div>
-  <div class="card"><details id="d-items"><summary>بنود التفتيش (${e.items.length})</summary><div style="display:flex;flex-direction:column;gap:12px;margin-top:10px">${e.items.map((it,k)=>`<div><textarea id="it-${k}" data-it="${k}" aria-label="نص البند">${esc(it.text)}</textarea><div class="row"><label><input type="checkbox" id="cr-${k}" data-crit="${k}"${it.critical?' checked':''}> بند حرج</label><button class="chip" data-delitem="${k}">حذف البند</button></div></div>`).join('')}<button class="btn ghost" data-act="add-item">إضافة بند</button></div></details></div>
+  ${itemsCard(e)}
   <div class="card"><details id="d-clinics"><summary>العيادات (${e.clinics.length})</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">${e.clinics.map((c,k)=>`<div class="row"><input type="text" id="cl-${k}" data-cl="${k}" aria-label="اسم العيادة" value="${esc(c.name)}"><button class="chip" data-delclinic="${k}">حذف</button></div>`).join('')}<button class="btn ghost" data-act="add-clinic">إضافة عيادة</button></div></details></div>
   <button class="btn" data-act="save-settings">حفظ الإعدادات</button>
   <div class="card"><b>النسخة الاحتياطية</b><span class="muted">${S.mode==='cloud'?'بياناتك محفوظة في حسابك داخل هذا التطبيق. احتفظ بنسخة احتياطية أيضاً.':'بياناتك محفوظة على هذا الجهاز فقط. احفظ نسخة احتياطية بشكل دوري.'}</span>
@@ -286,14 +323,14 @@ function render(){
   const open=[...app.querySelectorAll('details[open]')].map(d=>d.id);
   app.innerHTML={home:vHome,round:vRound,detail:vDetail,reports:vReports,settings:vSettings}[S.view]();
   open.forEach(id=>{const d=document.getElementById(id);if(d)d.open=true});
-  bar();
+  bar();hydrate();
 }
 
 /* ---------- demo (in memory only) ---------- */
 function makeDemo(){
   const nurses=['ممرض تجريبي أ','ممرضة تجريبية ب','ممرض تجريبي ج','ممرضة تجريبية د'],out=[],m=today().slice(0,7);
   S.settings.clinics.slice(0,10).forEach((c,ci)=>{for(let k=0;k<2;k++){
-    const answers=S.settings.items.map((it,i)=>{const f=(ci*7+i*3+k*5)%(ci%3===0?5:11)===0;return{id:it.id,text:it.text,critical:it.critical,v:f?'n':'y',note:f?'ملاحظة تجريبية':'',action:f?'إجراء تصحيحي تجريبي':''}});
+    const answers=itemsFor(c.id).map((it,i)=>{const f=(ci*7+i*3+k*5)%(ci%3===0?5:11)===0;return{id:it.id,text:it.text,critical:it.critical,v:f?'n':'y',note:f?'ملاحظة تجريبية':'',action:f?'إجراء تصحيحي تجريبي':''}});
     out.push({id:'r_demo'+ci+'_'+k,clinicId:c.id,clinicName:c.name,nurse:nurses[(ci+k)%4],inspector:'مفتش تجريبي',date:m+'-'+pad(Math.max(1,Math.min(new Date().getDate(),1+ci*2+k))),createdAt:String(ci)+k,answers,notes:'',score:tally(answers).score});
   }});
   return out;
@@ -318,7 +355,7 @@ function Report(){
     header(title,sub){g.fillStyle='#0d3d47';g.fillRect(0,0,W,190);if(logo.complete&&logo.naturalWidth)g.drawImage(logo,M,40,110,110);text(title,W-M,48,40,true,'#fff');text(sub,W-M,118,26,false,'#bfe3e5');y=225},
     info(pairs){pairs.forEach((p,i)=>{const x=i%2?W-M-CW/2:W-M;if(i%2===0&&i)y+=52;font(25,false);text(p[0]+': ',x,y,25,false,'#557078');font(25,false);const lw=g.measureText(p[0]+': ').width;font(25,true);text(wrap(p[1],CW/2-lw-30)[0],x-lw-6,y,25,true)});y+=76},
     score(s,extra){const c=s>=90?['#dff3e7','#157347']:s>=70?['#fcefcf','#8a5a00']:['#fbe3e1','#b3261e'];need(150);g.fillStyle=c[0];g.fillRect(M,y,CW,130);text(iso(s+'%'),M+40,y+30,64,true,c[1],'left');text('التقدير: '+rating(s),W-M-30,y+22,36,true,c[1]);text(extra,W-M-30,y+82,24,false,c[1]);y+=165},
-    title(t){need(150);text(t,W-M,y,30,true,'#0b6e75');y+=54},
+    title(t,h){need(h||150);text(t,W-M,y,30,true,'#0b6e75');y+=54},
     para(t){font(24,false);wrap(t,CW).forEach(l=>{need(40);text(l,W-M,y,24,false);y+=38});y+=14},
     table(cols,rows){
       const draw=(cells,head,fill)=>{const lines=cells.map((c,i)=>{font(22,head);return wrap(c,cols[i].w-24)});const h=Math.max(...lines.map(l=>l.length))*34+18;return{lines,h,head,fill}};
@@ -329,6 +366,7 @@ function Report(){
       y+=34},
     signatures(names){need(170);y+=30;const w=CW/names.length;names.forEach((n,i)=>{const x=W-M-i*w;text(n,x-20,y,25,true);text('التوقيع: ....................',x-20,y+66,22,false,'#557078')});y+=140},
     newPage(){page()},
+    photo(im,cap){font(22,true);const ls=wrap(cap,CW),k=Math.min(560/im.naturalWidth,420/im.naturalHeight,1),dw=im.naturalWidth*k,dh=im.naturalHeight*k;need(ls.length*34+dh+50);ls.forEach(l=>{text(l,W-M,y,22,true);y+=34});g.drawImage(im,W-M-dw,y+6,dw,dh);g.strokeStyle='#c5d8d8';g.lineWidth=1;g.strokeRect(W-M-dw,y+6,dw,dh);y+=dh+40},
     done(){flush();return pages}
   };
 }
@@ -339,6 +377,7 @@ function drawOne(p,r){
   p.score(r.score,'مطابق: '+t.y+'   غير مطابق: '+t.n+'   لا ينطبق: '+t.na+(t.crit?'   مخالفات حرجة: '+t.crit:''));
   p.table([{t:'#',w:60},{t:'البند',w:500},{t:'النتيجة',w:160},{t:'الملاحظة والإجراء التصحيحي',w:380}],
     r.answers.map((a,i)=>({fill:a.v==='n'?'#fbe3e1':null,cells:[String(i+1),a.text+(a.critical?' (حرج)':''),RESULT[a.v]||'—',[a.note,a.action?'الإجراء: '+a.action:''].filter(Boolean).join('\n')]})));
+  if(r.answers.some(a=>a.v==='n'&&phIds(a).some(id=>PIMG.has(id)))){p.title('صور المخالفات',520);r.answers.forEach((a,i)=>{if(a.v==='n')phIds(a).forEach(id=>{const im=PIMG.get(id);if(im)p.photo(im,'بند '+(i+1)+': '+a.text)})})}
   if(r.notes){p.title('ملاحظات عامة');p.para(r.notes)}
   p.signatures(['المفتش','الممرض/ة','رئيس القسم']);
 }
@@ -376,9 +415,10 @@ async function saveFile(filename,blob){
   }catch(e){if(e&&e.code!=='declined')toast('تعذّر حفظ الملف. حاول مرة ثانية.')}
 }
 let pdf=null;
-async function preview(build,name){
+async function preview(build,name,recs){
   toast('جارٍ تجهيز التقرير…');
   try{await Promise.race([Promise.all([document.fonts.load("400 22px 'IBM Plex Sans Arabic'",'ابج'),document.fonts.load("700 22px 'IBM Plex Sans Arabic'",'ابج')]),new Promise(r=>setTimeout(r,2500))])}catch(e){}
+  await loadPhotoImgs(recs);
   const imgs=build();
   pdf=null;
   if(window.jspdf){const d=new window.jspdf.jsPDF({unit:'pt',format:'a4',compress:true});imgs.forEach((u,i)=>{if(i)d.addPage();d.addImage(u,'JPEG',0,0,595.28,841.89)});pdf={name,blob:d.output('blob')}}
@@ -388,8 +428,8 @@ async function preview(build,name){
 }
 function csv(){
   const q=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
-  const rows=[['التاريخ','العيادة','الممرض','المفتش','العلامة','التقدير','البند','النتيجة','الملاحظة','الإجراء التصحيحي']];
-  inPeriod().forEach(r=>r.answers.forEach(a=>rows.push([r.date,r.clinicName,r.nurse,r.inspector,r.score,rating(r.score),a.text,RESULT[a.v],a.note,a.action])));
+  const rows=[['التاريخ','العيادة','الممرض','المفتش','العلامة','التقدير','البند','النتيجة','الملاحظة','الإجراء التصحيحي','عدد الصور']];
+  inPeriod().forEach(r=>r.answers.forEach(a=>rows.push([r.date,r.clinicName,r.nurse,r.inspector,r.score,rating(r.score),a.text,RESULT[a.v],a.note,a.action,phIds(a).length])));
   saveFile((S.demo?'تجريبي-':'')+'جولات-'+periodName()+'.csv',new Blob(['﻿'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'}));
 }
 
@@ -419,32 +459,43 @@ document.addEventListener('click',async ev=>{
   if(d.go){if(d.go==='round'&&S.demo){S.demo=null}go(d.go);return}
   if(d.clinic){S.demo=null;if(!S.draft||!Object.keys(S.draft.answers).length)S.draft=newDraft(d.clinic);else if(S.draft.clinicId!==d.clinic)toast('عندك جولة غير مكتملة. أنهِها أو امسحها أولاً.');go('round');return}
   if(d.open){S.detail=d.open;go('detail');return}
-  if(d.pick){S.draft.clinicId=d.pick;keepDraft();app.querySelectorAll('[data-pick]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.pick===d.pick));return}
+  if(d.pick){
+    const nxt=itemsFor(d.pick),same=nxt.length===S.draft.items.length&&nxt.every((x,i)=>x.id===S.draft.items[i].id);
+    if(!same){if(Object.keys(S.draft.answers).length){toast('هذه العيادة لها قائمة بنود مختلفة. امسح الجولة الحالية أولاً.');return}S.draft.items=nxt.map(i=>({...i}))}
+    S.draft.clinicId=d.pick;keepDraft();if(!same)render();else app.querySelectorAll('[data-pick]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.pick===d.pick));return}
   if(d.nurse!==undefined){S.draft.nurse=d.nurse;$('#nurse').value=d.nurse;keepDraft();return}
-  if(d.item){const a=S.draft.answers[d.item]||(S.draft.answers[d.item]={});a.v=d.v;keepDraft();const card=b.closest('.item');card.classList.remove('missing');card.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===d.v));card.querySelector('.extra').hidden=d.v==='y';card.querySelector('.fix').hidden=d.v!=='n';bar();return}
-  if(d.delitem!==undefined){if(S.edit.items.length>1&&confirmTap(b,'تأكيد الحذف')){S.edit.items.splice(+d.delitem,1);render()}return}
+  if(d.item){const a=S.draft.answers[d.item]||(S.draft.answers[d.item]={});a.v=d.v;keepDraft();const card=b.closest('.item');card.classList.remove('missing');card.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===d.v));card.querySelector('.extra').hidden=d.v==='y';card.querySelector('.fix').hidden=d.v!=='n';const ph=card.querySelector('.ph');if(ph)ph.hidden=d.v!=='n';bar();return}
+  if(d.rmph){const a=S.draft.answers[d.rmph];if(a&&a.photos){a.photos=a.photos.filter(x=>x!==d.pid);keepDraft();delPhotos([d.pid]);b.closest('.thumb').remove()}return}
+  if(d.view){const s2=$('#sheet');s2.innerHTML='<div class="inner"><div class="btns"><button class="btn" data-act="close">إغلاق</button></div><img data-ph="'+esc(d.view)+'" alt="صورة المخالفة"></div>';s2.hidden=false;hydrate();return}
+  if(d.delitem!==undefined){if(editItems().length>1&&confirmTap(b,'تأكيد الحذف')){editItems().splice(+d.delitem,1);render()}return}
   if(d.delclinic!==undefined){if(S.edit.clinics.length>1&&confirmTap(b,'تأكيد')){S.edit.clinics.splice(+d.delclinic,1);render()}return}
   switch(d.act){
     case 'demo-on':S.demo=makeDemo();S.period=today().slice(0,7);render();break;
     case 'demo-off':S.demo=null;go('home');break;
     case 'finish':finish();break;
-    case 'discard':if(confirmTap(b,'اضغط مرة ثانية للتأكيد')){S.draft=null;store.del('ipc-draft');go('round')}break;
-    case 'delete':if(confirmTap(b,'اضغط مرة ثانية لحذف الجولة نهائياً')){try{await removeRecord(S.detail);go('home');toast('تم حذف الجولة')}catch(e){toast('لم يتم الحذف. حاول مرة ثانية.')}}break;
-    case 'pdf-one':{const r=all().find(x=>x.id===S.detail);if(r)preview(()=>reportOne(r),(S.demo?'تجريبي-':'')+'تقرير-'+r.clinicName+'-'+r.date+'.pdf');break}
-    case 'pdf-full':preview(reportFull,(S.demo?'تجريبي-':'')+'تقرير-شامل-'+periodName()+'.pdf');break;
+    case 'discard':if(confirmTap(b,'اضغط مرة ثانية للتأكيد')){delPhotos(Object.values(S.draft.answers).flatMap(phIds));S.draft=null;store.del('ipc-draft');go('round')}break;
+    case 'delete':if(confirmTap(b,'اضغط مرة ثانية لحذف الجولة نهائياً')){try{const gone=(S.records.find(x=>x.id===S.detail)||{answers:[]}).answers.flatMap(phIds);await removeRecord(S.detail);delPhotos(gone);go('home');toast('تم حذف الجولة')}catch(e){toast('لم يتم الحذف. حاول مرة ثانية.')}}break;
+    case 'pdf-one':{const r=all().find(x=>x.id===S.detail);if(r)preview(()=>reportOne(r),(S.demo?'تجريبي-':'')+'تقرير-'+r.clinicName+'-'+r.date+'.pdf',[r]);break}
+    case 'pdf-full':preview(reportFull,(S.demo?'تجريبي-':'')+'تقرير-شامل-'+periodName()+'.pdf',inPeriod());break;
     case 'pdf-sum':preview(reportSummary,(S.demo?'تجريبي-':'')+'ملخص-'+periodName()+'.pdf');break;
     case 'save-pdf':if(pdf)saveFile(pdf.name,pdf.blob);break;
     case 'close':$('#sheet').hidden=true;$('#sheet').innerHTML='';break;
     case 'csv':csv();break;
-    case 'add-item':S.edit.items.push({id:'i'+Date.now().toString(36),text:'',critical:false});render();break;
+    case 'add-item':editItems().push({id:'i'+Date.now().toString(36),text:'',critical:false});render();break;
+    case 'make-set':S.edit.sets[S.setKey]=S.edit.items.map(i=>({...i}));render();break;
+    case 'drop-set':if(confirmTap(b,'اضغط مرة ثانية للتأكيد')){delete S.edit.sets[S.setKey];render()}break;
     case 'add-clinic':S.edit.clinics.push({id:'c'+Date.now().toString(36),name:''});render();break;
     case 'save-settings':{
-      const e=S.edit,s={hospital:clean(e.hospital),inspector:clean(e.inspector),items:e.items.map(i=>({...i,text:clean(i.text)})).filter(i=>i.text),clinics:e.clinics.map(c=>({...c,name:clean(c.name)})).filter(c=>c.name)};
+      const e=S.edit,s={hospital:clean(e.hospital),inspector:clean(e.inspector),items:e.items.map(i=>({...i,text:clean(i.text)})).filter(i=>i.text),clinics:e.clinics.map(c=>({...c,name:clean(c.name)})).filter(c=>c.name),sets:{}};
+      const live=new Set(s.clinics.map(c=>c.id));let bad=false;
+      Object.keys(e.sets).forEach(k=>{if(!live.has(k))return;const a=e.sets[k].map(i=>({...i,text:clean(i.text)})).filter(i=>i.text);if(!a.length)bad=true;else s.sets[k]=a});
+      if(bad){toast('إحدى القوائم الخاصة فارغة. أضف بنداً أو احذفها.');return}
       if(!s.items.length||!s.clinics.length){toast('لازم بند واحد وعيادة واحدة على الأقل');return}
       if(new Set(s.clinics.map(c=>c.name)).size!==s.clinics.length){toast('يوجد عيادتان بنفس الاسم');return}
-      try{await saveSettings(s);if(S.draft&&!Object.keys(S.draft.answers).length){S.draft=null;store.del('ipc-draft')}S.edit=null;render();toast('تم حفظ الإعدادات')}catch(x){toast('لم يتم الحفظ. حاول مرة ثانية.')}
+      try{await saveSettings(s);if(S.draft&&!Object.keys(S.draft.answers).length){S.draft=null;store.del('ipc-draft')}S.edit=null;S.setKey='default';render();toast('تم حفظ الإعدادات')}catch(x){toast('لم يتم الحفظ. حاول مرة ثانية.')}
       break}
-    case 'backup':saveFile('نسخة-احتياطية-'+today()+'.json',new Blob([JSON.stringify({settings:S.settings,records:S.records})],{type:'application/json'}));break;
+    case 'backup':{const photos={};for(const id of new Set(S.records.flatMap(r=>r.answers.flatMap(phIds)))){try{const d=await getPhoto(id);if(d)photos[id]=d}catch(e){}}
+      saveFile('نسخة-احتياطية-'+today()+'.json',new Blob([JSON.stringify({settings:S.settings,records:S.records,photos})],{type:'application/json'}));break}
   }
 });
 document.addEventListener('input',ev=>{
@@ -452,16 +503,28 @@ document.addEventListener('input',ev=>{
   if(d.d){S.draft[d.d]=t.value;keepDraft()}
   else if(d.note||d.action){const id=d.note||d.action,a=S.draft.answers[id]||(S.draft.answers[id]={});a[d.note?'note':'action']=t.value;keepDraft()}
   else if(d.s)S.edit[d.s]=t.value;
-  else if(d.it!==undefined)S.edit.items[+d.it].text=t.value;
-  else if(d.crit!==undefined)S.edit.items[+d.crit].critical=t.checked;
+  else if(d.it!==undefined)editItems()[+d.it].text=t.value;
+  else if(d.crit!==undefined)editItems()[+d.crit].critical=t.checked;
   else if(d.cl!==undefined)S.edit.clinics[+d.cl].name=t.value;
 });
 document.addEventListener('change',async ev=>{
   const t=ev.target;
   if(t.id==='period'){S.period=t.value;render()}
+  if(t.id==='setkey'){S.setKey=t.value;render()}
+  if(t.dataset.photo&&t.files&&t.files.length){
+    const id=t.dataset.photo,a=S.draft.answers[id]||(S.draft.answers[id]={});a.photos=a.photos||[];
+    const files=[...t.files];t.value='';
+    for(const f of files){
+      if(a.photos.length>=4){toast('الحد الأقصى 4 صور لكل بند');break}
+      try{const data=await shrink(f),pid='p_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);await putPhoto(pid,data);a.photos.push(pid);keepDraft()}
+      catch(e){toast('تعذّر حفظ الصورة. حاول مرة ثانية.')}
+    }
+    const box=document.querySelector('[data-thumbs="'+id+'"]');if(box){box.innerHTML=thumbsHTML(id,a.photos);hydrate()}
+  }
   if(t.id==='restore'&&t.files[0]){
     try{
       const j=JSON.parse(await t.files[0].text()),recs=(j.records||[]).filter(validRec);
+      if(j.photos&&typeof j.photos==='object')for(const [id,d] of Object.entries(j.photos)){if(PHID.test(id)&&typeof d==='string'&&d.startsWith('data:image/jpeg'))try{await putPhoto(id,d)}catch(e){}}
       for(const r of recs)await saveRecord(r);
       if(j.settings)await saveSettings(normSettings(j.settings));
       S.edit=null;render();toast('تم استرجاع '+recs.length+' جولة');
